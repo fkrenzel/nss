@@ -1,0 +1,150 @@
+name: NSS kryoptic CI
+
+# Builds NSS with gyp/ninja and runs the shell/gtest suite, including the
+# tests for non-softoken internal PKCS#11 module loading (gtests/pk11_gtest/
+# pk11_internal_module_unittest.cc) and for the NSS_POLICY_PATH/
+# NSS_POLICY_FILE runtime policy override (tests/policy_file/).
+#
+# Those tests need a real kryoptic (non-FIPS) build and, for the FIPS
+# variant and the FIPS-state selection test, a real FIPS-feature kryoptic
+# build. Both are installed from Fedora packages (`kryoptic` and
+# `fips-provider`, the latter providing the FIPS-feature kryoptic PKCS#11
+# module at /usr/lib64/pkcs11/fipstokn.so alongside an unrelated OpenSSL
+# provider .so at /usr/lib64/ossl-modules/fips.so) rather than built from
+# source, since building kryoptic's `fips` Cargo feature requires a full
+# from-source OpenSSL FIPS build. `fips-provider` is only available on
+# Fedora rawhide/f45 at the time this workflow was written, hence the
+# rawhide container image.
+#
+# The downstream-only kryoptic TLS test matrix lives in its own workflow
+# (kryoptic-tests.yml, see kryoptic-tests/README.md), triggered only by
+# changes to the files it actually exercises, so it stays logically
+# separate from the jobs here.
+
+on:
+  push:
+  pull_request:
+
+env:
+  DIST: ${{ github.workspace }}/dist
+  NSPR_DIR: ${{ github.workspace }}/../nspr
+
+jobs:
+  build-nss:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:rawhide
+    steps:
+      - name: Install build deps
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc gcc-c++ make python3 git gyp ninja-build pkgconf-pkg-config \
+            sqlite-devel zlib-devel which findutils rpm
+      - uses: actions/checkout@v4
+      - name: Clone NSPR
+        run: ./automation/taskcluster/scripts/clone_nspr.sh "${NSPR_DIR}"
+      - name: Build NSS
+        run: ./build.sh --dist="${DIST}"
+      - name: Upload dist/out artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nss-dist
+          path: |
+            dist/
+            out/
+          retention-days: 1
+
+  test-suite:
+    runs-on: ubuntu-latest
+    needs: build-nss
+    container:
+      image: fedora:rawhide
+    env:
+      NSS_TESTS: "gtests policy policy_file"
+      NSS_CYCLES: "standard"
+      HOST: "nss-ci"
+      DOMSUF: "localdomain"
+    steps:
+      - name: Install deps
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc gcc-c++ make python3 git gyp ninja-build pkgconf-pkg-config \
+            sqlite-devel zlib-devel which findutils rpm \
+            kryoptic fips-provider
+      - uses: actions/checkout@v4
+      - name: Download dist/out artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nss-dist
+          path: .
+      - name: Restore executable bits
+        run: find dist -type f -path '*/bin/*' -exec chmod +x {} \;
+      - name: Run tests
+        run: |
+          export LD_LIBRARY_PATH="${DIST}/Debug/lib"
+          # Resolve the installed module paths at runtime rather than
+          # hardcoding them. fips-provider ships two .so files (an OpenSSL
+          # provider at ossl-modules/fips.so and the PKCS#11 module at
+          # pkcs11/fipstokn.so) -- only the latter is the kryoptic FIPS
+          # variant we want.
+          export KRYOPTIC_NONFIPS_SO="$(rpm -ql kryoptic | grep '/pkcs11/.*\.so$')"
+          export KRYOPTIC_FIPS_SO="$(rpm -ql fips-provider | grep '/pkcs11/.*\.so$')"
+          test -n "${KRYOPTIC_NONFIPS_SO}" || { echo "could not resolve kryoptic .so path"; exit 1; }
+          test -n "${KRYOPTIC_FIPS_SO}" || { echo "could not resolve fips-provider pkcs11 .so path"; exit 1; }
+          cd tests && ./all.sh
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-results
+          path: tests_results/
+          retention-days: 7
+
+  # Best-effort coverage of the real (kernel/OS) FIPS-mode branch of the new
+  # internal-module selection logic, as opposed to the NSS_FIPS env var the
+  # gtests above use to force it. Flipping real system FIPS mode generally
+  # requires a privileged/dedicated runner (and sometimes a reboot), so this
+  # job is allowed to fail rather than gating the workflow.
+  test-real-fips-mode:
+    runs-on: ubuntu-latest
+    needs: build-nss
+    continue-on-error: true
+    container:
+      image: fedora:rawhide
+    env:
+      NSS_TESTS: "gtests"
+      NSS_CYCLES: "standard"
+      HOST: "nss-ci"
+      DOMSUF: "localdomain"
+    steps:
+      - name: Install deps
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc gcc-c++ make python3 git gyp ninja-build pkgconf-pkg-config \
+            sqlite-devel zlib-devel which findutils rpm \
+            kryoptic fips-provider
+      - uses: actions/checkout@v4
+      - name: Download dist/out artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nss-dist
+          path: .
+      - name: Restore executable bits
+        run: find dist -type f -path '*/bin/*' -exec chmod +x {} \;
+      - name: Enable real system FIPS mode (best effort)
+        run: |
+          update-crypto-policies --set FIPS || fips-mode-setup --enable || \
+            { echo "unable to enable real system FIPS mode on this runner"; exit 1; }
+      - name: Run tests
+        run: |
+          export LD_LIBRARY_PATH="${DIST}/Debug/lib"
+          export KRYOPTIC_NONFIPS_SO="$(rpm -ql kryoptic | grep '/pkcs11/.*\.so$')"
+          export KRYOPTIC_FIPS_SO="$(rpm -ql fips-provider | grep '/pkcs11/.*\.so$')"
+          cd tests && ./all.sh
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-results-real-fips
+          path: tests_results/
+          retention-days: 7

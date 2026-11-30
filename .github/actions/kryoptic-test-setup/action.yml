@@ -1,0 +1,43 @@
+name: kryoptic test setup
+description: >
+  Builds NSS, installs the kryoptic/fips-provider Fedora packages, builds
+  kryoptic_init from source, and exports the env vars kryoptic-tests/
+  run-matrix.sh needs. Shared by every job in kryoptic-tests.yml.
+runs:
+  using: composite
+  steps:
+    - name: Install build + kryoptic deps
+      shell: bash
+      run: |
+        dnf install -y --setopt=install_weak_deps=False \
+          gcc gcc-c++ make python3 git gyp ninja-build pkgconf-pkg-config \
+          sqlite-devel zlib-devel which findutils rpm \
+          kryoptic fips-provider \
+          cargo rust clang-libs clang-resource-filesystem \
+          openssl-devel
+
+    - name: Build NSS
+      shell: bash
+      run: |
+        echo "DIST=${GITHUB_WORKSPACE}/dist" >> "$GITHUB_ENV"
+        ./automation/taskcluster/scripts/clone_nspr.sh "${GITHUB_WORKSPACE}/../nspr"
+        ./build.sh --dist="${GITHUB_WORKSPACE}/dist"
+
+    - name: Build kryoptic_init
+      shell: bash
+      run: |
+        git clone --depth 1 https://github.com/latchset/kryoptic.git /tmp/kryoptic-src
+        BINDGEN_EXTRA_CLANG_ARGS="-isystem /usr/lib/clang/$(rpm -q --qf '%{version}' clang-libs | cut -d. -f1)/include" \
+          cargo build --manifest-path /tmp/kryoptic-src/Cargo.toml \
+          -p kryoptic-tools --bin kryoptic_init
+        echo "KRYOPTIC_INIT_TOOL=/tmp/kryoptic-src/target/debug/kryoptic_init" >> "$GITHUB_ENV"
+
+    - name: Resolve env vars for run-matrix.sh
+      shell: bash
+      run: |
+        echo "LD_LIBRARY_PATH=${GITHUB_WORKSPACE}/dist/Debug/lib" >> "$GITHUB_ENV"
+        # fips-provider ships two .so files (an OpenSSL provider at
+        # ossl-modules/fips.so and the PKCS#11 module at pkcs11/fipstokn.so)
+        # -- only the latter is the kryoptic FIPS variant we want.
+        echo "KRYOPTIC_NONFIPS_SO=$(rpm -ql kryoptic | grep '/pkcs11/.*\.so$')" >> "$GITHUB_ENV"
+        echo "KRYOPTIC_FIPS_SO=$(rpm -ql fips-provider | grep '/pkcs11/.*\.so$')" >> "$GITHUB_ENV"
