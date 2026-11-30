@@ -114,6 +114,7 @@ extern SECStatus SECMOD_DeleteModuleEx(const char *name,
                                        PRBool permdb);
 extern SECStatus SECMOD_DeleteInternalModule(const char *name);
 extern PRBool SECMOD_CanDeleteInternalModule(void);
+extern void SECMOD_SetInternalModule(SECMODModule *module);
 extern SECStatus SECMOD_AddNewModule(const char *moduleName,
                                      const char *dllPath,
                                      unsigned long defaultMechanismFlags,

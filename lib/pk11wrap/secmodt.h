@@ -294,6 +294,9 @@ typedef PRUint32 PK11AttrFlags;
 #define SECMOD_FIPS_NAME "NSS Internal FIPS PKCS #11 Module"
 #define SECMOD_FIPS_FLAGS SECMOD_MAKE_NSS_FLAGS(",fips", 3)
 
+#define SECMOD_IsSoftokenModule(name) \
+    (PORT_Strncmp((name), "NSS Internal", strlen("NSS Internal")) == 0)
+
 /*
  * What is the origin of a given Key. Normally this doesn't matter, but
  * the fortezza code needs to know if it needs to invoke the SSL3 fortezza
