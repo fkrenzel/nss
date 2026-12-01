@@ -91,7 +91,14 @@ jobs:
     container:
       image: fedora:rawhide
     env:
-      NSS_TESTS: "gtests policy policy_file"
+      # No NSS_TESTS override: run every suite tests/all.sh runs by default
+      # (cipher, cert, dbtests, tools, ssl, ssl_gtests, gtests, pkits,
+      # policy, policy_file, mpi, etc.) rather than just the ones added for
+      # kryoptic. `fips` auto-skips since build-nss isn't --enable-fips
+      # (certutil --build-flags reports NSS_FIPS_DISABLED, which all.sh
+      # checks); pkits auto-skips without a PKITS_DATA directory. bogo and
+      # tlsfuzzer aren't in the default list and need extra tooling, so
+      # they're intentionally still excluded.
       NSS_CYCLES: "standard"
       HOST: "nss-ci"
       DOMSUF: "localdomain"
