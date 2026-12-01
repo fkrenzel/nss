@@ -285,13 +285,26 @@ TEST_F(InternalModuleTest, SetInternalModuleDirectly) {
   ASSERT_NE(nullptr, kryoptic);
   ASSERT_TRUE(kryoptic->loaded) << PORT_ErrorToName(PORT_GetError());
 
-  SetFips(kFipsOff);
+  // SECMOD_GetInternalModule() calls secmod_SwapInternalModuleIfNeeded()
+  // first, which swaps away from whatever's currently internal if its
+  // isFIPS doesn't match the ambient (possibly forced) system FIPS state.
+  // So each check below forces the ambient state to match the *specific*
+  // module it's about to verify is active, rather than one fixed value for
+  // the whole test: when this suite runs under a real system FIPS mode
+  // (NSS_FIPS=1 on a --enable-fips build, as test-real-fips-mode does),
+  // original_ (softoken, captured in SetUp before this test touches
+  // anything) already has isFIPS=true, while kryoptic here is loaded with
+  // isFIPS=false -- a single fixed ambient state would make one of the two
+  // checks spuriously swap away from the module it's trying to confirm.
+  SetFips(original_->isFIPS ? kFipsOn : kFipsOff);
   ASSERT_STREQ(original_->commonName, SECMOD_GetInternalModule()->commonName);
 
   SECMOD_SetInternalModule(kryoptic);
+  SetFips(kryoptic->isFIPS ? kFipsOn : kFipsOff);
   EXPECT_STREQ("TestKryopticSetDirect", SECMOD_GetInternalModule()->commonName);
 
   SECMOD_SetInternalModule(original_.get());
+  SetFips(original_->isFIPS ? kFipsOn : kFipsOff);
   EXPECT_STREQ(original_->commonName, SECMOD_GetInternalModule()->commonName);
 }
 

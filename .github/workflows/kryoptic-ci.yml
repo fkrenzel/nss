@@ -54,6 +54,37 @@ jobs:
             out/
           retention-days: 1
 
+  # Separate --enable-fips build for test-real-fips-mode below. Confirmed
+  # by direct testing that NSS_FIPS=1 (NSS_GetSystemFIPSEnabled()'s
+  # documented env var override, lib/util/secport.c) only actually puts NSS
+  # into FIPS mode (modutil -chkfips true reports "FIPS mode enabled") on a
+  # build compiled with --enable-fips; on the plain build-nss build above it
+  # reports "FIPS mode disabled" even with the env var set. So this can't
+  # share build-nss's artifact -- it needs its own build.
+  build-nss-fips:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:rawhide
+    steps:
+      - name: Install build deps
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc gcc-c++ make python3 git gyp ninja-build pkgconf-pkg-config \
+            sqlite-devel zlib-devel which findutils rpm
+      - uses: actions/checkout@v4
+      - name: Clone NSPR
+        run: ./automation/taskcluster/scripts/clone_nspr.sh "${NSPR_DIR}"
+      - name: Build NSS with --enable-fips
+        run: ./build.sh --dist="${DIST}" --enable-fips
+      - name: Upload dist/out artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nss-dist-fips
+          path: |
+            dist/
+            out/
+          retention-days: 1
+
   test-suite:
     runs-on: ubuntu-latest
     needs: build-nss
@@ -100,18 +131,27 @@ jobs:
           path: tests_results/
           retention-days: 7
 
-  # Best-effort coverage of the real (kernel/OS) FIPS-mode branch of the new
-  # internal-module selection logic, as opposed to the NSS_FIPS env var the
-  # gtests above use to force it. Flipping real system FIPS mode generally
-  # requires a privileged/dedicated runner (and sometimes a reboot), so this
-  # job is allowed to fail rather than gating the workflow.
+  # Coverage of the real FIPS-mode branch, using NSS's own documented
+  # mechanism for it (NSS_FIPS=1, checked by NSS_GetSystemFIPSEnabled() in
+  # lib/util/secport.c) against the --enable-fips build from build-nss-fips.
+  #
+  # An earlier version of this job tried `update-crypto-policies --set
+  # FIPS`/`fips-mode-setup --enable` against the plain build-nss artifact.
+  # That never worked: those commands only change a userspace crypto
+  # policy, not the /proc/sys/crypto/fips_enabled kernel flag
+  # NSS_GetSystemFIPSEnabled() actually falls back to reading, and
+  # fips-mode-setup isn't even a real package on Fedora (it's RHEL/CentOS
+  # only) -- confirmed by testing both directly. NSS_FIPS=1 is correct, but
+  # it also only takes effect on a build compiled with --enable-fips, which
+  # the shared build-nss artifact isn't; hence the separate build-nss-fips
+  # job above.
   test-real-fips-mode:
     runs-on: ubuntu-latest
-    needs: build-nss
-    continue-on-error: true
+    needs: build-nss-fips
     container:
       image: fedora:rawhide
     env:
+      NSS_FIPS: "1"
       NSS_TESTS: "gtests"
       NSS_CYCLES: "standard"
       HOST: "nss-ci"
@@ -127,14 +167,17 @@ jobs:
       - name: Download dist/out artifact
         uses: actions/download-artifact@v4
         with:
-          name: nss-dist
+          name: nss-dist-fips
           path: .
       - name: Restore executable bits
         run: find dist -type f -path '*/bin/*' -exec chmod +x {} \;
-      - name: Enable real system FIPS mode (best effort)
+      - name: Verify NSS_FIPS=1 actually enables FIPS mode on this build
         run: |
-          update-crypto-policies --set FIPS || fips-mode-setup --enable || \
-            { echo "unable to enable real system FIPS mode on this runner"; exit 1; }
+          export LD_LIBRARY_PATH="${DIST}/Debug/lib"
+          rm -rf /tmp/fipscheck && mkdir -p /tmp/fipscheck
+          "${DIST}/Debug/bin/certutil" -N -d sql:/tmp/fipscheck -f /dev/stdin <<< "SomeStrongPassw0rd!"
+          "${DIST}/Debug/bin/modutil" -dbdir sql:/tmp/fipscheck -chkfips true
+          rm -rf /tmp/fipscheck
       - name: Run tests
         run: |
           export LD_LIBRARY_PATH="${DIST}/Debug/lib"
