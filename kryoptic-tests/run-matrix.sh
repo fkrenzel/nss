@@ -135,6 +135,15 @@ kt_is_known_failure() {
   case "$name" in
     *_ECDH_*) case "$name" in *_ECDHE_*) return 1 ;; esac; return 0 ;;
   esac
+  # kryoptic's ChaCha20-Poly1305 mechanism is broken as NSS's internal
+  # module (SEC_ERROR_LIBRARY_FAILURE on the TLS record layer here;
+  # pk11_gtest's Pkcs11ChaCha20Poly1305Test_Xor_Test segfaults outright
+  # calling PK11_Encrypt directly -- see kryoptic-tests/upstream-suite/
+  # README.md). Confirmed via direct selfserv/tstclnt reproduction, not
+  # just an unlucky matrix row.
+  case "$name" in
+    *CHACHA20_POLY1305*) return 0 ;;
+  esac
   return 1
 }
 

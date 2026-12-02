@@ -29,6 +29,28 @@ end-to-end over TLS; `primary` additionally exercises the ephemeral
 key-schedule operations (HKDF derives, etc.) that NSS only ever used to run
 on softoken, and that's where the most interesting gaps show up.
 
+## PKCS#11-level scenarios (`pkcs11-scenarios.sh`)
+
+`run-matrix.sh` proves kryoptic works as NSS's crypto backend over real TLS
+handshakes. `pkcs11-scenarios.sh` is narrower and complements it: a fixed
+set of certutil/pk12util-level operations, found while running NSS's own
+upstream test suite against kryoptic (`kryoptic-tests/upstream-suite/`),
+each paired with a closely similar operation confirmed to still pass. A
+scenario flipping its result (a kryoptic fix landing, or a regression) is
+immediately visible instead of only showing up as a diff deep in some
+other suite's log.
+
+```sh
+export DIST=/path/to/dist
+export KRYOPTIC_NONFIPS_SO=/path/to/libkryoptic_pkcs11.so
+export KRYOPTIC_INIT_TOOL=/path/to/kryoptic_init
+kryoptic-tests/pkcs11-scenarios.sh
+```
+
+Always runs in `primary` role (kryoptic as NSS's internal module) --
+that's where every one of these findings was observed; none of them are
+specific to the `secondary` role.
+
 ## Running locally
 
 ```sh

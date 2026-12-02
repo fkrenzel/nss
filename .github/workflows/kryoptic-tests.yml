@@ -64,12 +64,16 @@ jobs:
       - uses: ./.github/actions/kryoptic-test-setup
       - name: Run matrix
         run: ./kryoptic-tests/run-matrix.sh | tee kryoptic-tests-primary-nonfips.log
+      - name: Run PKCS#11-level scenarios
+        run: ./kryoptic-tests/pkcs11-scenarios.sh | tee kryoptic-tests-pkcs11-scenarios.log
       - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: kryoptic-tests-primary-nonfips
-          path: kryoptic-tests-primary-nonfips.log
+          path: |
+            kryoptic-tests-primary-nonfips.log
+            kryoptic-tests-pkcs11-scenarios.log
           retention-days: 7
 
   # Known to currently fail certificate generation for every key type (see
