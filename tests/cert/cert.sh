@@ -106,9 +106,11 @@ cert_init()
   fi
   # NOTE: curve is added later, so the full command would be '-k ec -q curve'
   cert_add_algorithm "ECC" "-ec" "-k ec -q" "true" 10000
-  cert_add_algorithm "ML-DSA-44" "-ml-dsa-44" "-k mldsa -q ml-dsa-44" "false" 30000
-  cert_add_algorithm "ML-DSA-65" "-ml-dsa-65" "-k mldsa -q ml-dsa-65" "false" 40000
-  cert_add_algorithm "ML-DSA-87" "-ml-dsa-87" "-k mldsa -q ml-dsa-87" "false" 50000
+  if [ -z ${NSS_DISABLE_MLDSA} ]; then
+      cert_add_algorithm "ML-DSA-44" "-ml-dsa-44" "-k mldsa -q ml-dsa-44" "false" 30000
+      cert_add_algorithm "ML-DSA-65" "-ml-dsa-65" "-k mldsa -q ml-dsa-65" "false" 40000
+      cert_add_algorithm "ML-DSA-87" "-ml-dsa-87" "-k mldsa -q ml-dsa-87" "false" 50000
+  fi
   cert_add_algorithm "ED25519" "-ed25519" "-k ed -q ed25519" "false" 60000
   # currently rsa-pss is only enabled for a subset of tests
   # this will enable a full suite of RSA-PSS certs, and we would
@@ -490,9 +492,11 @@ cert_all_CA()
     cert_CA RSA-PSS $CADIR TestCA-rsa-pss -x "CTu,CTu,CTu" ${D_CA} "1" SHA256
     rm $CADIR/root-rsa-pss.cert
 
-    ALL_CU_SUBJECT="CN=NSS Test CA (RSA-PSS-SHA1), O=BOGUS NSS, L=Mountain View, ST=California, C=US"
-    cert_CA RSA-PSS $CADIR TestCA-rsa-pss-sha1 -x "CTu,CTu,CTu" ${D_CA} "1" SHA1
-    rm $CADIR/root-rsa-pss.cert
+    if [ -z ${NSS_DISABLE_PSS_SHA1} ]; then
+        ALL_CU_SUBJECT="CN=NSS Test CA (RSA-PSS-SHA1), O=BOGUS NSS, L=Mountain View, ST=California, C=US"
+        cert_CA RSA-PSS $CADIR TestCA-rsa-pss-sha1 -x "CTu,CTu,CTu" ${D_CA} "1" SHA1
+        rm $CADIR/root-rsa-pss.cert
+    fi
 }
 
 ################################# cert_CA ################################
