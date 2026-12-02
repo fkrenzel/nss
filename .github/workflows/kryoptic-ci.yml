@@ -28,6 +28,18 @@ on:
 env:
   DIST: ${{ github.workspace }}/dist
   NSPR_DIR: ${{ github.workspace }}/../nspr
+  # tests/common/init.sh defaults TESTDIR to
+  # $(cd <suite-dir>/../../..; pwd)/tests_results/security -- i.e. one
+  # level *above* wherever the test suite's own directory sits. NSS's own
+  # taskcluster scripts work around this by nesting the checkout inside an
+  # extra directory (automation/taskcluster/scripts/run_tests.sh: "tests
+  # write to the source dir (and its parent), so move the source tree to
+  # our workspace"); actions/checkout@v4 doesn't do that nesting, so the
+  # default instead lands one level *above* github.workspace -- outside
+  # where actions/upload-artifact's `path: tests_results/` (relative to
+  # github.workspace) looks, so it silently uploads nothing. Pin it
+  # explicitly instead.
+  TESTDIR: ${{ github.workspace }}/tests_results/security
 
 jobs:
   build-nss:
