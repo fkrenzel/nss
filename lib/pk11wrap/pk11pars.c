@@ -1210,7 +1210,7 @@ SECMOD_CreateModuleEx(const char *library, const char *moduleName,
     mod->internal = NSSUTIL_ArgHasFlag("flags", "internal", nss);
     mod->isFIPS = NSSUTIL_ArgHasFlag("flags", "FIPS", nss);
     /* if the system FIPS mode is enabled, force FIPS to be on */
-    if (SECMOD_GetSystemFIPSEnabled()) {
+    if (SECMOD_GetSystemFIPSEnabled() && SECMOD_IsSoftokenModule(mod->commonName)) {
         mod->isFIPS = PR_TRUE;
     }
     mod->isCritical = NSSUTIL_ArgHasFlag("flags", "critical", nss);
@@ -2359,7 +2359,7 @@ SECMOD_LoadModuleWithFunction(const char *moduleName, CK_C_GetFunctionList fentr
     module->internal = PR_FALSE;
     module->isFIPS = PR_FALSE;
     /* if the system FIPS mode is enabled, force FIPS to be on */
-    if (SECMOD_GetSystemFIPSEnabled()) {
+    if (SECMOD_GetSystemFIPSEnabled() && SECMOD_IsSoftokenModule(module->commonName)) {
         module->isFIPS = PR_TRUE;
     }
 

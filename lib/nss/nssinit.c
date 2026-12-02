@@ -428,8 +428,21 @@ nss_InitModules(const char *configdir, const char *certPrefix,
         goto loser;
     }
 
+    /* TEMPORARY WORKAROUND: "configDir=" (capital D) instead of the
+     * historical "configdir=" below. This string is what
+     * lib/util/utilmod.c's internal-module parameter override substitutes
+     * into any pkcs11.txt stanza flagged "internal" (see the "internal
+     * token always overrides its parameter block" comment there), so a
+     * non-softoken internal module (e.g. kryoptic) receives it verbatim as
+     * its PKCS#11 init args. Softoken's own parser matches it
+     * case-insensitively (NSSUTIL_HANDLE_STRING_ARG uses
+     * PORT_Strncasecmp), so this is a no-op for softoken. kryoptic's own
+     * heuristic (src/config.rs) currently checks for "configDir=" with a
+     * case-sensitive Rust str::contains, which is the real bug (to be
+     * reported/fixed upstream in kryoptic) -- remove this workaround once
+     * that lands. */
     moduleSpec = PR_smprintf(
-        "name=\"%s\" parameters=\"configdir='%s' certPrefix='%s' keyPrefix='%s' "
+        "name=\"%s\" parameters=\"configDir='%s' certPrefix='%s' keyPrefix='%s' "
         "secmod='%s' flags=%s updatedir='%s' updateCertPrefix='%s' "
         "updateKeyPrefix='%s' updateid='%s' updateTokenDescription='%s' %s\" "
         "NSS=\"flags=internal,moduleDB,moduleDBOnly,critical%s\"",
@@ -565,9 +578,11 @@ nss_Init(const char *configdir, const char *certPrefix, const char *keyPrefix,
     char *configStrings = NULL;
     char *configName = NULL;
     PRBool passwordRequired = PR_FALSE;
-#ifdef POLICY_FILE
     char *ignoreVar;
-#endif
+    const char *policyPath;
+    const char *policyFile;
+    const char *envPolicyPath;
+    const char *envPolicyFile;
 
     /* if we are trying to init with a traditional NSS_Init call, maintain
      * the traditional idempotent behavior. */
@@ -702,30 +717,61 @@ nss_Init(const char *configdir, const char *certPrefix, const char *keyPrefix,
         if (SECOID_Init() != SECSuccess) {
             goto loser;
         }
-#ifdef POLICY_FILE
         /* Load the system crypto policy file if it exists,
          * unless the NSS_IGNORE_SYSTEM_POLICY environment
-         * variable has been set to 1. */
-        ignoreVar = PR_GetEnvSecure("NSS_IGNORE_SYSTEM_POLICY");
-        if (ignoreVar == NULL || strncmp(ignoreVar, "1", sizeof("1")) != 0) {
-            if (PR_Access(POLICY_PATH "/" POLICY_FILE, PR_ACCESS_READ_OK) == PR_SUCCESS) {
-                SECMODModule *module = SECMOD_LoadModule(
-                    "name=\"Policy File\" "
-                    "parameters=\"configdir='sql:" POLICY_PATH "' "
-                    "secmod='" POLICY_FILE "' "
-                    "flags=readOnly,noCertDB,forceSecmodChoice,forceOpen\" "
-                    "NSS=\"flags=internal,moduleDB,skipFirst,moduleDBOnly,critical\"",
-                    parent, PR_TRUE);
-                if (module) {
-                    PRBool isLoaded = module->loaded;
-                    SECMOD_DestroyModule(module);
-                    if (!isLoaded) {
+         * variable has been set to 1.
+         *
+         * The policy path/file compiled in via POLICY_PATH/POLICY_FILE
+         * (only wired up by the legacy coreconf build) can be overridden
+         * at runtime by setting both NSS_POLICY_PATH and NSS_POLICY_FILE,
+         * which also makes this usable in builds that don't define
+         * POLICY_PATH/POLICY_FILE at all. */
+#ifdef POLICY_FILE
+        policyPath = POLICY_PATH;
+        policyFile = POLICY_FILE;
+#else
+        policyPath = NULL;
+        policyFile = NULL;
+#endif
+        envPolicyPath = PR_GetEnvSecure("NSS_POLICY_PATH");
+        envPolicyFile = PR_GetEnvSecure("NSS_POLICY_FILE");
+        if (envPolicyPath && envPolicyFile) {
+            policyPath = envPolicyPath;
+            policyFile = envPolicyFile;
+        }
+        if (policyPath && policyFile) {
+            ignoreVar = PR_GetEnvSecure("NSS_IGNORE_SYSTEM_POLICY");
+            if (ignoreVar == NULL || strncmp(ignoreVar, "1", sizeof("1")) != 0) {
+                char *policyFilePath = PR_smprintf("%s/%s", policyPath, policyFile);
+                if (policyFilePath == NULL) {
+                    goto loser;
+                }
+                if (PR_Access(policyFilePath, PR_ACCESS_READ_OK) == PR_SUCCESS) {
+                    char *moduleSpec = PR_smprintf(
+                        "name=\"Policy File\" "
+                        "parameters=\"configdir='sql:%s' "
+                        "secmod='%s' "
+                        "flags=readOnly,noCertDB,forceSecmodChoice,forceOpen\" "
+                        "NSS=\"flags=internal,moduleDB,skipFirst,moduleDBOnly,critical\"",
+                        policyPath, policyFile);
+                    if (moduleSpec == NULL) {
+                        PR_smprintf_free(policyFilePath);
                         goto loser;
                     }
+                    SECMODModule *module = SECMOD_LoadModule(moduleSpec, parent, PR_TRUE);
+                    PR_smprintf_free(moduleSpec);
+                    if (module) {
+                        PRBool isLoaded = module->loaded;
+                        SECMOD_DestroyModule(module);
+                        if (!isLoaded) {
+                            PR_smprintf_free(policyFilePath);
+                            goto loser;
+                        }
+                    }
                 }
+                PR_smprintf_free(policyFilePath);
             }
         }
-#endif
         if (STAN_LoadDefaultNSS3TrustDomain() != PR_SUCCESS) {
             goto loser;
         }

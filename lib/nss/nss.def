@@ -503,6 +503,7 @@ SEC_CertNicknameConflict;
 SEC_PKCS5GetIV;
 SECMOD_DeleteInternalModule;
 SECMOD_DestroyModule;
+SECMOD_SetInternalModule;
 SECMOD_GetDefaultModuleList;
 SECMOD_GetDefaultModuleListLock;
 SECMOD_GetInternalModule;

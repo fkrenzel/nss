@@ -101,12 +101,89 @@ SECMOD_GetSystemFIPSEnabled(void)
     return NSS_GetSystemFIPSEnabled();
 }
 
+/* Returns a new reference, owned by the caller. */
+static SECMODModule *
+secmod_FindInternalModuleByFIPS(PRBool targetFIPS)
+{
+    SECMODModuleList *mlp;
+    SECMODModule *bestMatch = NULL;
+
+    if (!moduleLock) {
+        return NULL;
+    }
+
+    SECMOD_GetReadLock(moduleLock);
+    for (mlp = modules; mlp != NULL; mlp = mlp->next) {
+        if (mlp->module->internal && mlp->module->isFIPS == targetFIPS) {
+            if (!bestMatch || mlp->module->cipherOrder > bestMatch->cipherOrder) {
+                bestMatch = mlp->module;
+            }
+        }
+    }
+    if (bestMatch) {
+        SECMOD_ReferenceModule(bestMatch);
+    }
+    SECMOD_ReleaseReadLock(moduleLock);
+    return bestMatch;
+}
+
+static void
+secmod_SwapInternalModuleIfNeeded(void)
+{
+    PRBool systemFIPS;
+    SECMODModule *matchingModule;
+
+    if (!internalModule) {
+        return;
+    }
+
+    systemFIPS = SECMOD_GetSystemFIPSEnabled();
+    if (internalModule->isFIPS == systemFIPS) {
+        return; /* module matches system FIPS */
+    }
+
+    matchingModule = secmod_FindInternalModuleByFIPS(systemFIPS);
+    if (matchingModule) {
+        /* SECMOD_SetInternalModule takes its own reference; release the one
+         * secmod_FindInternalModuleByFIPS returned. */
+        SECMOD_SetInternalModule(matchingModule);
+        SECMOD_DestroyModule(matchingModule);
+    }
+}
+
+void
+SECMOD_SetInternalModule(SECMODModule *module)
+{
+    SECMODModule *old;
+
+    if (!moduleLock || !module) {
+        return;
+    }
+
+    SECMOD_GetWriteLock(moduleLock);
+    old = internalModule;
+    internalModule = SECMOD_ReferenceModule(module);
+    SECMOD_ReleaseWriteLock(moduleLock);
+    if (old != module) {
+        /* Invalidate the cached internal key slot so PK11_GetInternalKeySlot
+         * picks up the new internal module instead of returning a slot from
+         * whatever module was internal when the cache was first populated,
+         * mirroring what SECMOD_DeleteInternalModule does when it swaps the
+         * internal module. */
+        pk11_SetInternalKeySlot(NULL);
+    }
+    if (old) {
+        SECMOD_DestroyModule(old);
+    }
+}
+
 /*
  * retrieve the internal module
  */
 SECMODModule *
 SECMOD_GetInternalModule(void)
 {
+    secmod_SwapInternalModuleIfNeeded();
     return internalModule;
 }
 
@@ -142,8 +219,28 @@ secmod_AddModuleToList(SECMODModuleList **moduleList, SECMODModule *newModule)
 SECStatus
 SECMOD_AddModuleToList(SECMODModule *newModule)
 {
-    if (newModule->internal && !internalModule) {
-        internalModule = SECMOD_ReferenceModule(newModule);
+    if (newModule->internal) {
+        PRBool systemFIPSEnabled = SECMOD_GetSystemFIPSEnabled();
+        SECMODModule *old = NULL;
+        PRBool replaced = PR_FALSE;
+        SECMOD_GetWriteLock(moduleLock);
+        if (!internalModule ||
+            (newModule->isFIPS == systemFIPSEnabled &&
+             newModule->cipherOrder > internalModule->cipherOrder)) {
+            old = internalModule;
+            internalModule = SECMOD_ReferenceModule(newModule);
+            replaced = (old != newModule) ? PR_TRUE : PR_FALSE;
+        }
+        SECMOD_ReleaseWriteLock(moduleLock);
+        if (replaced) {
+            /* see SECMOD_SetInternalModule: invalidate the cached internal
+             * key slot so PK11_GetInternalKeySlot picks up this module
+             * instead of whatever was cached before. */
+            pk11_SetInternalKeySlot(NULL);
+        }
+        if (old) {
+            SECMOD_DestroyModule(old);
+        }
     }
     return secmod_AddModuleToList(&modules, newModule);
 }

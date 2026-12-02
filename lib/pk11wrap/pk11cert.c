@@ -1387,7 +1387,6 @@ PK11_KeyForCertExists(CERTCertificate *cert, CK_OBJECT_HANDLE *keyPtr,
     CK_OBJECT_HANDLE key;
     PK11SlotInfo *slot = NULL;
     SECStatus rv;
-    int err;
 
     keyID = pk11_mkcertKeyID(cert);
     /* get them all! */
@@ -1411,10 +1410,16 @@ PK11_KeyForCertExists(CERTCertificate *cert, CK_OBJECT_HANDLE *keyPtr,
          */
         PRBool needLogin = pk11_LoginStillRequired(le->slot, wincx);
         key = pk11_FindPrivateKeyFromCertID(le->slot, keyID);
-        if ((key == CK_INVALID_HANDLE) && needLogin &&
-            (SSL_ERROR_NO_CERTIFICATE == (err = PORT_GetError()) ||
-             SEC_ERROR_TOKEN_NOT_LOGGED_IN == err)) {
-            /* authenticate and try again */
+        if ((key == CK_INVALID_HANDLE) && needLogin) {
+            /* Not every PKCS#11 module signals "you need to log in" via
+             * SEC_ERROR_TOKEN_NOT_LOGGED_IN/SSL_ERROR_NO_CERTIFICATE the way
+             * softoken does -- some (e.g. kryoptic) simply return an empty
+             * result set for a private-object search performed before
+             * authentication, per the PKCS#11 spec's "sensitive objects
+             * aren't visible pre-login" model, without raising any error at
+             * all. So retry unconditionally whenever a login is still
+             * outstanding, rather than gating the retry on those specific
+             * error codes. */
             rv = PK11_Authenticate(le->slot, PR_TRUE, wincx);
             if (rv != SECSuccess)
                 continue;

@@ -1,0 +1,102 @@
+name: kryoptic TLS test matrix
+
+# Downstream-only (not upstream NSS) TLS test matrix; see
+# kryoptic-tests/README.md for scope. Kept as its own workflow file, gated
+# by `paths:` below, so it stays logically separate from kryoptic-ci.yml.
+#
+# Self-contained: builds NSS itself rather than sharing kryoptic-ci.yml's
+# build-nss artifact, since artifacts don't cross workflow-file boundaries
+# without considerably more plumbing (workflow_run + cross-run artifact
+# download) for little benefit here -- this only runs when files under
+# kryoptic-tests/ or the internal-module code change, not on every push.
+#
+# The kryoptic and fips-provider PKCS#11 modules come from Fedora packages
+# (avoiding a full from-source FIPS/OpenSSL build), but kryoptic_init --
+# needed to initialize a fresh kryoptic token before NSS ever touches it --
+# isn't packaged (kryoptic-tools only ships softhsm_migrate), so it's built
+# from source. That's a small, fast build of one binary and its deps, not
+# the full fips-feature workspace.
+
+on:
+  push:
+    paths:
+      - 'kryoptic-tests/**'
+      - 'lib/pk11wrap/**'
+      - 'lib/nss/nssinit.c'
+      - '.github/workflows/kryoptic-tests.yml'
+  pull_request:
+    paths:
+      - 'kryoptic-tests/**'
+      - 'lib/pk11wrap/**'
+      - 'lib/nss/nssinit.c'
+      - '.github/workflows/kryoptic-tests.yml'
+
+jobs:
+  secondary-nonfips:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:rawhide
+    env:
+      KRYOPTIC_MODULE_ROLE: secondary
+      KRYOPTIC_VARIANT: nonfips
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kryoptic-test-setup
+      - name: Run matrix
+        run: ./kryoptic-tests/run-matrix.sh | tee kryoptic-tests-secondary-nonfips.log
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kryoptic-tests-secondary-nonfips
+          path: kryoptic-tests-secondary-nonfips.log
+          retention-days: 7
+
+  primary-nonfips:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:rawhide
+    env:
+      KRYOPTIC_MODULE_ROLE: primary
+      KRYOPTIC_VARIANT: nonfips
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kryoptic-test-setup
+      - name: Run matrix
+        run: ./kryoptic-tests/run-matrix.sh | tee kryoptic-tests-primary-nonfips.log
+      - name: Run PKCS#11-level scenarios
+        run: ./kryoptic-tests/pkcs11-scenarios.sh | tee kryoptic-tests-pkcs11-scenarios.log
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kryoptic-tests-primary-nonfips
+          path: |
+            kryoptic-tests-primary-nonfips.log
+            kryoptic-tests-pkcs11-scenarios.log
+          retention-days: 7
+
+  # Known to currently fail certificate generation for every key type (see
+  # README.md item 4) -- allowed to fail so it doesn't block the workflow,
+  # but still runs on every relevant change so a fix becomes visible the
+  # moment it lands.
+  primary-fips:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:rawhide
+    continue-on-error: true
+    env:
+      KRYOPTIC_MODULE_ROLE: primary
+      KRYOPTIC_VARIANT: fips
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/kryoptic-test-setup
+      - name: Run matrix
+        run: ./kryoptic-tests/run-matrix.sh | tee kryoptic-tests-primary-fips.log
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kryoptic-tests-primary-fips
+          path: kryoptic-tests-primary-fips.log
+          retention-days: 7

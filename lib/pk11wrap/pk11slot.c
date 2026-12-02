@@ -1006,6 +1006,18 @@ PK11_LoadSlotList(PK11SlotInfo *slot, PK11PreSlotInfo *psi, int count)
         return;
     }
 
+    /* For library-backed internal modules (e.g., kryoptic), enforce isFIPS matching
+     * system FIPS state. Modules with isFIPS=true should only be used in FIPS mode,
+     * and modules with isFIPS=false should only be used in non-FIPS mode. This allows
+     * multiple variants of the same module (e.g., kryoptic and fips-provider) to
+     * coexist in pkcs11.txt and be selected at runtime based on FIPS mode. */
+    if (slot->module && slot->module->internal &&
+        !SECMOD_IsSoftokenModule(slot->module->commonName)) {
+        if (slot->module->isFIPS != SECMOD_GetSystemFIPSEnabled()) {
+            return;
+        }
+    }
+
     for (i = 0; i < num_pk11_default_mechanisms; i++) {
         if (slot->defaultFlags & PK11_DefaultArray[i].flag) {
             CK_MECHANISM_TYPE mechanism = PK11_DefaultArray[i].mechanism;
@@ -2148,6 +2160,7 @@ PK11SlotInfo *
 PK11_GetInternalKeySlot(void)
 {
     SECMODModule *mod;
+    int slotIndex;
 
     if (pk11InternalKeySlot) {
         return PK11_ReferenceSlot(pk11InternalKeySlot);
@@ -2159,7 +2172,22 @@ PK11_GetInternalKeySlot(void)
         PORT_SetError(SEC_ERROR_NO_MODULE);
         return NULL;
     }
-    return PK11_ReferenceSlot(mod->isFIPS ? mod->slots[0] : mod->slots[1]);
+
+    slotIndex = 0;
+    if (SECMOD_IsSoftokenModule(mod->commonName)) {
+        slotIndex = mod->isFIPS ? 0 : 1;
+    }
+
+    /* Softoken always has these slots, but an arbitrary module registered as
+     * internal (see SECMOD_SetInternalModule) might load successfully while
+     * exposing no present token at all, so this can't be assumed. */
+    if (slotIndex >= mod->slotCount || mod->slots == NULL ||
+        mod->slots[slotIndex] == NULL) {
+        PORT_SetError(SEC_ERROR_NO_SLOT_SELECTED);
+        return NULL;
+    }
+
+    return PK11_ReferenceSlot(mod->slots[slotIndex]);
 }
 
 /* get the internal default slot */
@@ -2174,6 +2202,12 @@ PK11_GetInternalSlot(void)
     }
     if (mod->isFIPS) {
         return PK11_GetInternalKeySlot();
+    }
+    /* See PK11_GetInternalKeySlot: an arbitrary internal module isn't
+     * guaranteed to have a slot the way softoken always does. */
+    if (mod->slotCount < 1 || mod->slots == NULL || mod->slots[0] == NULL) {
+        PORT_SetError(SEC_ERROR_NO_SLOT_SELECTED);
+        return NULL;
     }
     return PK11_ReferenceSlot(mod->slots[0]);
 }

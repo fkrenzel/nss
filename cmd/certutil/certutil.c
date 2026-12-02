@@ -469,6 +469,7 @@ ChangeTrustAttributes(CERTCertDBHandle *handle, PK11SlotInfo *slot,
     trust = (CERTCertTrust *)PORT_ZAlloc(sizeof(CERTCertTrust));
     if (!trust) {
         SECU_PrintError(progName, "unable to allocate cert trust");
+        CERT_DestroyCertificate(cert);
         return SECFailure;
     }
 
@@ -476,6 +477,8 @@ ChangeTrustAttributes(CERTCertDBHandle *handle, PK11SlotInfo *slot,
     rv = CERT_DecodeTrustString(trust, trusts);
     if (rv) {
         SECU_PrintError(progName, "unable to decode trust string");
+        CERT_DestroyCertificate(cert);
+        PORT_Free(trust);
         return SECFailure;
     }
 
@@ -486,6 +489,8 @@ ChangeTrustAttributes(CERTCertDBHandle *handle, PK11SlotInfo *slot,
     rv = ChangeCertTrust(handle, cert, trust, slot, pwdata);
     if (rv != SECSuccess) {
         SECU_PrintError(progName, "unable to modify trust attributes");
+        CERT_DestroyCertificate(cert);
+        PORT_Free(trust);
         return SECFailure;
     }
     CERT_DestroyCertificate(cert);
