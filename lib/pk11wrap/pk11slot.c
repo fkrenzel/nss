@@ -2178,8 +2178,14 @@ PK11_GetInternalKeySlot(void)
         slotIndex = mod->isFIPS ? 0 : 1;
     }
 
-    PORT_Assert(slotIndex < mod->slotCount);
-    PORT_Assert(mod->slots != NULL && mod->slots[slotIndex] != NULL);
+    /* Softoken always has these slots, but an arbitrary module registered as
+     * internal (see SECMOD_SetInternalModule) might load successfully while
+     * exposing no present token at all, so this can't be assumed. */
+    if (slotIndex >= mod->slotCount || mod->slots == NULL ||
+        mod->slots[slotIndex] == NULL) {
+        PORT_SetError(SEC_ERROR_NO_SLOT_SELECTED);
+        return NULL;
+    }
 
     return PK11_ReferenceSlot(mod->slots[slotIndex]);
 }
@@ -2196,6 +2202,12 @@ PK11_GetInternalSlot(void)
     }
     if (mod->isFIPS) {
         return PK11_GetInternalKeySlot();
+    }
+    /* See PK11_GetInternalKeySlot: an arbitrary internal module isn't
+     * guaranteed to have a slot the way softoken always does. */
+    if (mod->slotCount < 1 || mod->slots == NULL || mod->slots[0] == NULL) {
+        PORT_SetError(SEC_ERROR_NO_SLOT_SELECTED);
+        return NULL;
     }
     return PK11_ReferenceSlot(mod->slots[0]);
 }

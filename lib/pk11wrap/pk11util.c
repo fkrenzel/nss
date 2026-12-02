@@ -101,6 +101,7 @@ SECMOD_GetSystemFIPSEnabled(void)
     return NSS_GetSystemFIPSEnabled();
 }
 
+/* Returns a new reference, owned by the caller. */
 static SECMODModule *
 secmod_FindInternalModuleByFIPS(PRBool targetFIPS)
 {
@@ -118,6 +119,9 @@ secmod_FindInternalModuleByFIPS(PRBool targetFIPS)
                 bestMatch = mlp->module;
             }
         }
+    }
+    if (bestMatch) {
+        SECMOD_ReferenceModule(bestMatch);
     }
     SECMOD_ReleaseReadLock(moduleLock);
     return bestMatch;
@@ -140,7 +144,10 @@ secmod_SwapInternalModuleIfNeeded(void)
 
     matchingModule = secmod_FindInternalModuleByFIPS(systemFIPS);
     if (matchingModule) {
+        /* SECMOD_SetInternalModule takes its own reference; release the one
+         * secmod_FindInternalModuleByFIPS returned. */
         SECMOD_SetInternalModule(matchingModule);
+        SECMOD_DestroyModule(matchingModule);
     }
 }
 
